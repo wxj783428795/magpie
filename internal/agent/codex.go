@@ -413,7 +413,7 @@ func codexIn(at place) *Agent {
 	asProvider := func() bool { return get("model_provider") == magpieID }
 	viaBase := func() bool {
 		u := get("openai_base_url")
-		return isCodexGatewayOn(u, at.host()) || strings.TrimSuffix(u, "/") == at.codexURL()
+		return isCodexGatewayOn(u, at.host()) || sameAddress(u, at.codexURL())
 	}
 	routed := func() bool { return asProvider() || viaBase() }
 	// joined: connected by Join, on a model of Codex's own (its last pick)
@@ -3205,23 +3205,29 @@ func codexAtGateway(u string) bool {
 }
 
 // codexKeptGateway is the gateway's URL for this machine's Codex: the
-// address its config names when that is magpie's gateway on a host other
-// than this one's loopback (openai_base_url at the Codex path, or
-// [model_providers.magpie]'s base_url with magpie's key, that one first
-// while magpie is Codex's provider), else gateway.URL(). It is http or
-// https, on any port or the scheme's own, and may have a path before
-// magpie's: a company's reverse proxy at https://ai.corp.example/magpie,
-// or one on this machine at http://127.0.0.1:8788/<route> (#1985).
+// local HTTPS origin, remote gateway or reverse proxy (#1985) its config
+// names, else gateway.URL(). Prefer openai_base_url at the Codex path,
+// unless Codex is on the magpie provider with magpie's key.
 func codexKeptGateway(path string) string {
 	kept := func(u, suffix string) string {
 		base, ok := strings.CutSuffix(strings.TrimSuffix(strings.TrimSpace(u), "/"), suffix)
-		if !ok || !onAnotherMachine(base) && !loopbackWithPath(base) {
+		if !ok || strings.ContainsAny(base, "?#") {
 			return ""
 		}
-		if p, err := url.Parse(base); err != nil || p.User != nil || p.RawQuery != "" || p.Fragment != "" {
+		p, err := url.Parse(base)
+		if err != nil || p.User != nil {
 			return ""
 		}
-		return base
+		if onAnotherMachine(base) || loopbackWithPath(base) {
+			return base
+		}
+		// HTTPS on this gateway's own port is a user choice too. Leave
+		// any local key out of the base: codexURL supplies the current one.
+		if p.Scheme == "https" && loopbackAuthority(base) && gateway.OwnURL(base) &&
+			loopbackAuthority(gateway.URL()) && gateway.TLSOn() {
+			return "https://" + p.Host
+		}
+		return ""
 	}
 	base, _ := edit.GetTOMLTop(path, "openai_base_url")
 	var table string

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"iter"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -477,6 +478,8 @@ type Agent struct {
 	// move, when set, points the agent's config at to where it names the
 	// gateway at from: an address of WSL's that changed (#1013).
 	move func(from, to string) error
+	// localHTTPS is the gateway origin OnGateway saw before a port move.
+	localHTTPS *url.URL
 	// viaProxy, when set, says whether the agent's requests for the
 	// gateway get there through the proxy it sends them by (ok), whether
 	// that is known yet, and the proxy and where it is set; ok with no
