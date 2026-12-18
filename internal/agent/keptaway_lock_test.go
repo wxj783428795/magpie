@@ -31,6 +31,7 @@ func TestOwnWritesDuringASyncWithALinkedConfig(t *testing.T) {
 	}
 	s := settings.Load()
 	s.Port = 3593
+	s.HTTPS = true
 	// an address on another machine and keys in settings.json: what the
 	// filter would weigh, with the LAN key, were it not magpie's own
 	s.UpdateMirror = "https://mirror.example/"

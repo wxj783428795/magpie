@@ -229,6 +229,7 @@ func openChamber(home, cfg string) *Agent {
 		ID: "openchamber", Name: "OpenChamber", Icon: "openchamber", Aliases: []string{"chamber"}, Spelled: openCodeSpelled(ocPath, gatewayV1),
 		// its model requests are its OpenCode's, and counted as OpenCode's
 		Bin: "openchamber", Dir: s.dir, Path: s.prefs(),
+		gatewayFiles: []string{ocPath},
 		Notice: func() string {
 			var notes []string
 			if usesMagpie(s.model()) {

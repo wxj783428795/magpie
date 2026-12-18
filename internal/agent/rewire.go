@@ -21,12 +21,21 @@ import (
 // gateway at its address now: none of their wiring is off.
 func OnGateway() []*Agent {
 	var out []*Agent
+	here := localEndpointNow("")
 	for _, a := range All() {
 		if len(a.Fields) == 0 || !a.Wired() {
 			continue
 		}
 		if d := a.Drift(); d != nil && d.Kind == "unwired" {
 			continue // taken off magpie before: the user's to set again
+		}
+		if a.WSL == "" && here.port != "" {
+			a.fromPort = here.port
+			if a.move != nil {
+				if origin, route := here.split(a.pointedAt()); route == "" {
+					a.fromHTTPS = origin
+				}
+			}
 		}
 		out = append(out, a)
 	}
@@ -43,12 +52,24 @@ func OnGateway() []*Agent {
 // (scienceCheck) and is started again with the rest.
 func Rewire(as []*Agent) (moved []string, err error) {
 	var off []*Agent
+	var moveErrs []error
 	for _, a := range as {
+		if from := a.fromHTTPS; from != "" && a.fromPort != gateway.Port() {
+			to := localEndpointNow(a.fromPort).keep(from, gateway.URL())
+			if err := a.move(from, to); err != nil {
+				moveErrs = append(moveErrs, fmt.Errorf("%s: %w", a.Name, err))
+			} else {
+				moved = append(moved, a.Name)
+			}
+			continue
+		}
 		if d := a.Drift(); d != nil && d.Kind == "unwired" {
 			off = append(off, a)
 		}
 	}
-	moved, errs := setAgain(off)
+	names, errs := setAgain(off)
+	moved = append(moved, names...)
+	errs = append(errs, moveErrs...)
 	KeepCursorLocalEnv(context.Background())
 	if trouble := dshWiredOnce(); trouble != "" {
 		errs = append(errs, fmt.Errorf("%s", trouble))
@@ -133,7 +154,7 @@ func setAgain(as []*Agent) (moved []string, errs []error) {
 			continue
 		}
 		if a.Sync != nil {
-			_ = a.Sync()
+			_ = a.keepHTTPS(a.Sync)
 		}
 		moved = append(moved, a.Name)
 	}
@@ -155,7 +176,7 @@ func joinErrs(errs []error) (err error) {
 // joined again, any other's fields set again.
 func reset(a *Agent) error {
 	if a.Native != nil {
-		return a.Native.Connect()
+		return a.keepHTTPS(a.Native.Connect)
 	}
 	if a.Join != nil && a.Joined != nil && a.Joined() {
 		ok, err := a.Join()

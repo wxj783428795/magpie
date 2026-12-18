@@ -134,7 +134,9 @@ func keyedAgentURL(gw, id string) string {
 // magpie writes, with or without a local key in its path: written before a
 // key was asked here, or since.
 func sameAddress(u, want string) bool {
-	return gateway.WithoutLocalKey(strings.TrimRight(u, "/")) == gateway.WithoutLocalKey(strings.TrimRight(want, "/"))
+	u = gateway.WithoutLocalKey(strings.TrimRight(u, "/"))
+	want = gateway.WithoutLocalKey(strings.TrimRight(want, "/"))
+	return u == want || localHTTPS(u, want)
 }
 
 // gwKey is keyAt for the agent at p.

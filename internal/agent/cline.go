@@ -171,6 +171,7 @@ func clineIn(at place) *Agent {
 		ID:        "cline", Name: "Cline", Icon: "cline", Aliases: []string{"cline-cli"}, Spelled: prefixed,
 		UA:  []string{"cline"},
 		Bin: "cline", Dir: dir, Path: path,
+		gatewayFiles: []string{path, models},
 		Sync: func() error {
 			if !onMagpie() {
 				return nil

@@ -417,6 +417,14 @@ type Agent struct {
 	// Gateway is the gateway's address as the agent reaches it, a WSL
 	// distro's own way to it; nil is gateway.URL.
 	Gateway func() string
+	// OnGateway records the port before Rewire, and the HTTPS origin
+	// for an agent that moves its addresses in place (move). An API
+	// writer can also use the origin during a reconnect.
+	fromPort, fromHTTPS string
+	// Where to look for a gateway that Disconnect will remove, when
+	// it lives outside Path. API-only providers have no config file.
+	gatewayFiles []string
+	gatewayAPI   func() string
 	// Import, for an app that takes magpie only through an import link of
 	// its own, which the user confirms there (Cindy), is that link; the app
 	// has no fields magpie sets. Added says whether it has magpie already,
@@ -1193,6 +1201,9 @@ func (a *Agent) split(v string) (model, suffix string, one bool) {
 // rather than leaving, say, Codex's config.toml with magpie's provider table
 // written but its model not (#253).
 func atomic(a *Agent, paths ...string) *Agent {
+	if len(paths) > 1 && a.gatewayFiles == nil {
+		a.gatewayFiles = paths
+	}
 	for i := range a.Fields {
 		if set := a.Fields[i].Set; set != nil {
 			a.Fields[i].Set = func(v string) error {

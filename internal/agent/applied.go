@@ -134,7 +134,7 @@ func (a *Agent) Apply(key, v string) error {
 		v = pub
 	}
 	was := a.Values()
-	if err := f.Set(v); err != nil {
+	if err := a.keepHTTPS(func() error { return f.Set(v) }); err != nil {
 		return err
 	}
 	now := a.Values()
@@ -806,8 +806,19 @@ func (a *Agent) connect() (Connection, error) {
 	now := a.Values()
 	b, _ := json.Marshal(now)
 	stash(map[string]string{a.ID + ".connect.was": string(b)})
+	var rec reconnection
+	if err := json.Unmarshal([]byte(unstash(a.ID+".reconnect")), &rec); err != nil {
+		rec = reconnection{}
+	}
+	if rec.HTTPS != nil {
+		return rec.HTTPS.restore(a, func() (Connection, error) { return a.connectWith(now, rec) })
+	}
+	return a.connectWith(now, rec)
+}
+
+func (a *Agent) connectWith(now map[string]string, rec reconnection) (Connection, error) {
 	// switched off and on again: the models it was on, as they were
-	if ok, err := a.reconnect(now); ok || err != nil {
+	if ok, err := a.reconnect(now, rec); ok || err != nil {
 		return Connection{How: "again"}, err
 	}
 	// the model it is on stays, where the agent can have magpie's models
@@ -995,6 +1006,12 @@ func connectWas(v string, opts []Option) string {
 // remembered setting is forgotten.
 func (a *Agent) Disconnect() (err error) {
 	defer func() { a.rewired(err) }()
+	// A shared provider can stay and be rewritten with the remaining
+	// agent's models (OpenCode and OpenChamber).
+	return a.keepHTTPS(a.disconnect)
+}
+
+func (a *Agent) disconnect() error {
 	if a.Native != nil {
 		plan, err := a.Native.Disconnect()
 		if err != nil {
@@ -1033,6 +1050,7 @@ func (a *Agent) Disconnect() (err error) {
 	// and over one Orca runs on
 	orcaUserLeft(a.ID)
 	before, rec := a.Values(), appliedOf(a.ID)
+	https := a.disconnectHTTPS()
 	if a.Unwire != nil {
 		if err := a.Unwire(); err != nil {
 			return err
@@ -1084,7 +1102,7 @@ func (a *Agent) Disconnect() (err error) {
 		}
 	}
 	// what it was on through magpie, for switching it on again
-	back := reconnection{Magpie: map[string]string{}, Left: a.Values()}
+	back := reconnection{Magpie: map[string]string{}, Left: a.Values(), HTTPS: https.removed()}
 	for _, f := range a.Fields {
 		if v := before[f.Key]; v != back.Left[f.Key] {
 			back.Magpie[f.Key] = v
@@ -1140,14 +1158,14 @@ type reconnection struct {
 	Magpie map[string]string `json:"magpie"`
 	Routed []string          `json:"routed,omitempty"`
 	Left   map[string]string `json:"left"`
+	HTTPS  *httpsChoice      `json:"https,omitempty"`
 }
 
 // reconnect puts back the models an agent was on when it was disconnected
 // (the owner: an agent remembers its last pick), if nothing has changed
 // it since and magpie still routes them; false when it doesn't apply.
-func (a *Agent) reconnect(now map[string]string) (bool, error) {
-	var rec reconnection
-	if json.Unmarshal([]byte(unstash(a.ID+".reconnect")), &rec) != nil || len(rec.Routed) == 0 {
+func (a *Agent) reconnect(now map[string]string, rec reconnection) (bool, error) {
+	if len(rec.Routed) == 0 {
 		return false, nil
 	}
 	for k, v := range rec.Left {

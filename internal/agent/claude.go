@@ -880,10 +880,14 @@ func claudeIn(at place) *Agent {
 	// the local key first in its path while it keeps its claude.ai
 	// sign-in and a key is asked here (keyPathAt; "" otherwise)
 	claudeGW := func() string {
+		gw := at.gw()
 		if keepSignIn() {
-			return at.gw() + keyPathAt(at.gw())
+			gw += keyPathAt(gw)
 		}
-		return at.gw()
+		if u := env("ANTHROPIC_BASE_URL"); strings.HasPrefix(u, "https://") {
+			return localEndpointNow("").keep(u, gw)
+		}
+		return gw
 	}
 	gwAt := func() string {
 		u := env("ANTHROPIC_BASE_URL")

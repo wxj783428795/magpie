@@ -141,7 +141,7 @@ func loopbackWithPath(base string) bool {
 // magpie, as an address not yet tried isn't unreachable either: telling
 // drift first would offer Reconnect, which writes the proxy away.
 func reachesMagpie(v, want string) bool {
-	if chainsToGateway(v, want) {
+	if localHTTPS(v, want) || chainsToGateway(v, want) {
 		return true
 	}
 	base, ok := proxyBase(v, want)
