@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"strings"
 
 	"github.com/yetone/magpie/internal/browserext"
@@ -28,6 +30,14 @@ func OnGateway() []*Agent {
 		if d := a.Drift(); d != nil && d.Kind == "unwired" {
 			continue // taken off magpie before: the user's to set again
 		}
+		// Once the port changes, an HTTPS address on the old port can't
+		// be told from some other local server. Remember only our own.
+		if a.move != nil && a.WSL == "" {
+			base := a.pointedAt()
+			if u, err := url.Parse(base); err == nil && u.Scheme == "https" && u.Path == "" && gateway.OwnURL(base) {
+				a.localHTTPS = u
+			}
+		}
 		out = append(out, a)
 	}
 	return out
@@ -43,12 +53,24 @@ func OnGateway() []*Agent {
 // (scienceCheck) and is started again with the rest.
 func Rewire(as []*Agent) (moved []string, err error) {
 	var off []*Agent
+	var moveErrs []error
 	for _, a := range as {
+		if from := a.localHTTPS; from != nil && from.Port() != gateway.Port() {
+			to := "https://" + net.JoinHostPort(from.Hostname(), gateway.Port())
+			if err := a.move(from.String(), to); err != nil {
+				moveErrs = append(moveErrs, fmt.Errorf("%s: %w", a.Name, err))
+			} else {
+				moved = append(moved, a.Name)
+			}
+			continue
+		}
 		if d := a.Drift(); d != nil && d.Kind == "unwired" {
 			off = append(off, a)
 		}
 	}
-	moved, errs := setAgain(off)
+	names, errs := setAgain(off)
+	moved = append(moved, names...)
+	errs = append(errs, moveErrs...)
 	KeepCursorLocalEnv(context.Background())
 	if trouble := dshWiredOnce(); trouble != "" {
 		errs = append(errs, fmt.Errorf("%s", trouble))
