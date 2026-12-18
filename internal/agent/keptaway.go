@@ -34,9 +34,14 @@ func synced(sync func() error) error {
 // kept is what kept.away knows of this magpie, read before a sync's writes:
 // the gateway's address (gateway.URL), the LAN sharing key and the local
 // key (gateway.LocalKeyMade).
-type kept struct{ gateway, lan, local string }
+type kept struct {
+	gateway, lan, local string
+	https               localEndpoint
+}
 
-func keeping() kept { return kept{gateway.URL(), access.LANSecret(), gateway.LocalKeyMade()} }
+func keeping() kept {
+	return kept{gateway.URL(), access.LANSecret(), gateway.LocalKeyMade(), localEndpointNow("")}
+}
 
 // ours says v, with any "Bearer " before it, is a key magpie gives an
 // agent: gateway.Token, one that names the agent (gateway.TokenFor), the
@@ -138,6 +143,7 @@ func (k kept) away(path string, data []byte) []byte {
 	if err != nil || len(was) == 0 {
 		return data
 	}
+	data = k.https.preserve(was, data)
 	if p := chainPrefix(was, g); p != "" {
 		// behind a local proxy that names the gateway in its path
 		// (billion-context's /bili/, chainsToGateway): kept in front of it
@@ -155,6 +161,11 @@ func (k kept) away(path string, data []byte) []byte {
 		elsewhere = elsewhere || onAnotherMachine(string(o))
 	}
 	for _, u := range urlRE.FindAll(was, -1) {
+		if bytes.ContainsRune(u, '@') {
+			if parsed, err := url.Parse(string(u)); err != nil || parsed.User != nil {
+				return data // originRE would mistake the user for the host
+			}
+		}
 		local = local || loopbackWithPath(string(u))
 	}
 	if !elsewhere && !local {
@@ -246,7 +257,7 @@ func chainPrefix(was []byte, g string) string {
 }
 
 // urlRE is an http(s) URL with its path, as it is written in a file.
-var urlRE = lazyre.New(`https?://[^\s"'<>,{}\[\]\\]+`)
+var urlRE = lazyre.New(`https?://(?:\[::1\])?[^\s"'<>,{}\[\]\\]+`)
 
 // awayPath is the path before magpie's own that the address away keeps in
 // was, the file before a sync wrote data with the gateway's address g: the

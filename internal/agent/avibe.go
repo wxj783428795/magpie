@@ -60,11 +60,11 @@ func avibeStash(dir string) string { return "avibe.source:" + dir }
 // errAvibeDown is a change asked of an Avibe that isn't running.
 var errAvibeDown = errors.New("Avibe adds and removes model sources only while it runs: start it (vibe start), then try again")
 
-func avibe(home string) *Agent {
+func avibe(home string) (a *Agent) {
 	dir := avibeHome(home)
 	path := filepath.Join(dir, "config", "config.json")
 	wired := func() bool { _, ok := avibeOurs(dir, path); return ok }
-	return &Agent{
+	a = &Agent{
 		ID: "avibe", Name: "Avibe", Icon: "avibe", Aliases: []string{"vibe", "vibey", "avibe-os"},
 		Dir: dir, Path: path,
 		detect:      func() bool { return isDir(dir) },
@@ -83,7 +83,7 @@ func avibe(home string) *Agent {
 				return nil
 			}
 			if avibeMoved(src.BaseURL) || sealedStale(avibeStash(dir)+sealedKey, "avibe") {
-				return avibeWire(c, dir, src, true)
+				return a.avibeWire(c, dir, src, true)
 			}
 			avibeKeep(dir, src.ID)
 			return c.confirmed("refresh_source", map[string]any{"source_id": src.ID})
@@ -108,7 +108,7 @@ func avibe(home string) *Agent {
 				if v == "" && !there {
 					return nil
 				}
-				if v != "" && there && strings.TrimSuffix(src.BaseURL, "/") == gatewayV1() && !sealedStale(avibeStash(dir)+sealedKey, "avibe") {
+				if v != "" && there && sameAddress(src.BaseURL, gatewayV1()) && !sealedStale(avibeStash(dir)+sealedKey, "avibe") {
 					avibeKeep(dir, src.ID)
 					return nil
 				}
@@ -123,13 +123,14 @@ func avibe(home string) *Agent {
 					forget(avibeStash(dir), avibeStash(dir)+sealedKey)
 					return nil
 				}
-				return avibeWire(c, dir, src, there)
+				return a.avibeWire(c, dir, src, there)
 			},
 			Options: func(map[string]string) []Option {
 				return []Option{{Value: magpieID, Label: "magpie", Icon: "magpie", Note: "a model source on Avibe's Models page, for Vibey and the agents it runs"}}
 			},
 		}},
 	}
+	return a
 }
 
 // avibeWire adds magpie's source to the Avibe c serves, in place of src
@@ -137,13 +138,13 @@ func avibe(home string) *Agent {
 // gateway's address, so a source on an old address, or with a key magpie
 // gives no longer (a key asked here turned on or off, sealedStale), is
 // made again rather than patched.
-func avibeWire(c *avibeClient, dir string, src avibeSource, there bool) error {
+func (a *Agent) avibeWire(c *avibeClient, dir string, src avibeSource, there bool) error {
 	if there {
 		if err := c.confirmed("delete_source", map[string]any{"source_id": src.ID}); err != nil {
 			return err
 		}
 	}
-	id, err := c.create()
+	id, err := c.create(a.localV1(src.BaseURL))
 	if err != nil {
 		return err
 	}
@@ -216,7 +217,7 @@ func avibeOurs(dir, path string) (avibeSource, bool) {
 		}
 	}
 	for _, s := range srcs {
-		if s.ID != "" && s.Vendor == "custom" && strings.TrimSuffix(s.BaseURL, "/") == gatewayV1() {
+		if s.ID != "" && s.Vendor == "custom" && sameAddress(s.BaseURL, gatewayV1()) {
 			return s, true
 		}
 	}
@@ -246,7 +247,7 @@ type avibeClient struct {
 // sync keeps it (kept.away).
 func avibeMoved(base string) bool {
 	base = strings.TrimSuffix(base, "/")
-	if base == gatewayV1() {
+	if base == gatewayV1() || localHTTPS(base, gatewayV1()) {
 		return false
 	}
 	root := strings.TrimSuffix(base, "/v1")
@@ -384,10 +385,10 @@ func (c *avibeClient) confirmed(op string, payload map[string]any) error {
 // create adds magpie's source and gives its id. It is saved without
 // Avibe's protocol probe, which can't tell the gateway's protocols apart
 // (it serves them all), and lists its models from the gateway at once.
-func (c *avibeClient) create() (string, error) {
+func (c *avibeClient) create(base string) (string, error) {
 	res, err := c.call("create_source", map[string]any{"source": map[string]any{
 		"kind": "api_key", "vendor": "custom", "display_name": magpieID,
-		"base_url": gatewayV1(), "key": agentKey("avibe"),
+		"base_url": base, "key": agentKey("avibe"),
 		"protocol": "openai_chat", "supply_channel": "hub", "billing": "metered",
 		"save_unverified": true,
 	}})

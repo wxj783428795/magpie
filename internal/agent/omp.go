@@ -534,6 +534,7 @@ func ompAt(at place, dir string, entry func() ompProviderEntry) *Agent {
 		ID: "omp", Name: "omp", Icon: "omp", Aliases: []string{"oh-my-pi"}, Spelled: prefixed,
 		UA:  []string{"oh-my-pi"},
 		Bin: "omp", Dir: dir, Path: path,
+		gatewayFiles: []string{pick("models")},
 		// a role's thinking level is omp's, after whichever model it is on;
 		// a list of models is the user's own
 		SplitSuffix: ompSplit,

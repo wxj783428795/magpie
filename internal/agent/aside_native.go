@@ -328,6 +328,9 @@ func (c *asideConnection) provider() (string, string) {
 func (c *asideConnection) block() any {
 	p := magpieProviderJSONAt("pi", "aside", c.at.gw()).(map[string]any)
 	p["apiKey"] = agentKeyAt("aside", c.at.gw())
+	if base, _ := edit.GetJSON(c.models, "providers.magpie.baseUrl"); localHTTPS(base, c.at.v1()) {
+		p["baseUrl"] = base
+	}
 	return p
 }
 

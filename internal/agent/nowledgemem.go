@@ -232,7 +232,7 @@ func memRead(path string) (memState, bool) {
 	return s, true
 }
 
-func nowledgeMem(home string) *Agent {
+func nowledgeMem(home string) (a *Agent) {
 	dir := memConfigDir(home)
 	path := filepath.Join(dir, "remote_llm.json")
 	keyPrev := "nowledge-mem.prev:" + dir
@@ -260,7 +260,7 @@ func nowledgeMem(home string) *Agent {
 			stash(map[string]string{keyPrev: string(b)})
 		}
 		body := memBody(had, magpieID, m)
-		body["api_base"] = gatewayV1()
+		body["api_base"] = a.localV1(memBase(had))
 		var prev memPrev
 		json.Unmarshal([]byte(unstashPeek(keyPrev)), &prev)
 		if prev.Had == nil {
@@ -328,7 +328,7 @@ func nowledgeMem(home string) *Agent {
 		forget(keyPrev)
 		return nil
 	}
-	return &Agent{
+	a = &Agent{
 		ID: "nowledge-mem", Name: "Nowledge Mem", Icon: "nowledge-mem",
 		Dir: dir, Path: path,
 		detect: func() bool {
@@ -349,7 +349,7 @@ func nowledgeMem(home string) *Agent {
 				return nil
 			}
 			body := memBody(p, magpieID, p.Model)
-			body["api_base"] = gatewayV1()
+			body["api_base"] = a.localV1(memBase(p))
 			return c.post("/remote-llm/config", body)
 		},
 		// magpie's provider pointed at another machine since magpie set
@@ -456,6 +456,7 @@ func nowledgeMem(home string) *Agent {
 			},
 		}},
 	}
+	return a
 }
 
 // memBody is the POST /remote-llm/config that saves provider id as p is,

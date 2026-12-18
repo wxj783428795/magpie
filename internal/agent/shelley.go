@@ -215,11 +215,11 @@ func shelleyPutDefault(p map[string]any) error {
 func shelleyStr(p map[string]any, k string) string { s, _ := p[k].(string); return s }
 
 // shelleyBody is what magpie sends Shelley of model ref at the gateway.
-func shelleyBody(at place, ref string) map[string]any {
+func shelleyBody(at place, ref, endpoint string) map[string]any {
 	b := map[string]any{
 		"display_name":  ref + " (magpie)",
 		"provider_type": "openai",
-		"endpoint":      at.v1(),
+		"endpoint":      endpoint,
 		"api_key":       agentKeyAt("shelley", at.gw()),
 		"model_name":    ref,
 	}
@@ -257,11 +257,11 @@ func shelleyReasons(ref string) bool {
 
 // shelleyRewire brings magpie's models in Shelley to the gateway as it is
 // now (its address, Shelley's key), and forgets those gone from Shelley.
-func shelleyRewire(at place, ms []shelleyModel) ([]shelleyModel, error) {
+func (a *Agent) shelleyRewire(at place, ms []shelleyModel) ([]shelleyModel, error) {
 	mine := shelleyMine(ms)
 	var kept []string
 	for _, m := range mine {
-		if err := shelleyCall("PUT", "/api/custom-models/"+url.PathEscape(m.ID), shelleyBody(at, m.ModelName), nil); err != nil {
+		if err := shelleyCall("PUT", "/api/custom-models/"+url.PathEscape(m.ID), shelleyBody(at, m.ModelName, a.localV1(m.Endpoint)), nil); err != nil {
 			return nil, err
 		}
 		kept = append(kept, m.ID)
@@ -293,7 +293,7 @@ func shelleyGet() string {
 	return model
 }
 
-func shelleySet(at place, v string) error {
+func (a *Agent) shelleySet(at place, v string) error {
 	ref, onMagpie := strings.CutPrefix(v, magpieID+"/")
 	p, err := shelleyDefault()
 	if err != nil {
@@ -314,7 +314,7 @@ func shelleySet(at place, v string) error {
 		return shelleyOff(p, ms, v)
 	}
 	forget(shelleyTakeOut)
-	mine, err := shelleyRewire(at, ms)
+	mine, err := a.shelleyRewire(at, ms)
 	if err != nil {
 		return err
 	}
@@ -326,7 +326,13 @@ func shelleySet(at place, v string) error {
 	}
 	if id == "" {
 		var made shelleyModel
-		if err := shelleyCall("POST", "/api/custom-models", shelleyBody(at, ref), &made); err != nil {
+		base := a.localV1("")
+		for _, m := range mine {
+			if m.ID == shelleyStr(p, "model") {
+				base = a.localV1(m.Endpoint)
+			}
+		}
+		if err := shelleyCall("POST", "/api/custom-models", shelleyBody(at, ref, base), &made); err != nil {
 			return err
 		}
 		if made.ID == "" {
@@ -439,10 +445,24 @@ func shelleyHere() bool {
 
 var noticeShelley = newNotice("New Shelley conversations start on this; an open one keeps its model until you pick another in its model menu.")
 
-func shelley(home string) *Agent {
+func shelley(home string) (a *Agent) {
 	at := here(home)
-	return &Agent{
+	a = &Agent{
 		ID: "shelley", Name: "Shelley", Icon: "shelley-color", Spelled: prefixed, NoNames: true,
+		gatewayAPI: func() string {
+			ms, err := shelleyModels()
+			if err != nil {
+				return ""
+			}
+			var base string
+			for _, m := range shelleyMine(ms) {
+				if base != "" && base != m.Endpoint {
+					return ""
+				}
+				base = m.Endpoint
+			}
+			return base
+		},
 		UA:  []string{"shelley"},
 		Bin: "shelley", Dir: shelleyDir(), Path: filepath.Join(shelleyDir(), "shelley.sock"),
 		Notice: func() string {
@@ -475,18 +495,19 @@ func shelley(home string) *Agent {
 			}
 			if stashShared()[shelleyTakeOut] != "" {
 				// turned off while Shelley was gone, and here again
-				return shelleySet(at, "")
+				return a.shelleySet(at, "")
 			}
-			_, err = shelleyRewire(at, ms)
+			_, err = a.shelleyRewire(at, ms)
 			return err
 		},
 		Fields: []Field{{
 			Key: "model", Label: "model",
 			Get: shelleyGet,
-			Set: func(v string) error { return shelleySet(at, v) },
+			Set: func(v string) error { return a.shelleySet(at, v) },
 			Options: func(map[string]string) []Option {
 				return withVia(shelleyOwn(), "shelley", magpieID+"/")
 			},
 		}},
 	}
+	return a
 }

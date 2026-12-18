@@ -36,11 +36,8 @@ func filesWith(home, s string) []string {
 	return out
 }
 
-// The gateway's port set in Settings (Magic_zero on Discord) moves every
-// agent magpie connected: each one's config is written with the gateway's
-// URL on the new port, none keeps the old one, and each is still connected
-// with nothing off.
-func TestPortMovesEveryAgent(t *testing.T) {
+func wiredAgents(t *testing.T, https bool) (string, *fakeAlma, *fakeShelley, []*Agent) {
+	t.Helper()
 	t.Setenv("MAGPIE_ADDR", "")
 	home, _ := codexHome(t, "", "")
 	managed := claudeManaged
@@ -64,6 +61,9 @@ func TestPortMovesEveryAgent(t *testing.T) {
 	// Open DeepTutor, once it has made its model catalog
 	deeptutorFixture(t, home)
 	setPort(t, 3591)
+	if err := settings.SetHTTPS(https); err != nil {
+		t.Fatal(err)
+	}
 	if gateway.URL() != "http://127.0.0.1:3591" {
 		t.Fatalf("Settings' port isn't the gateway's: %s", gateway.URL())
 	}
@@ -100,6 +100,15 @@ func TestPortMovesEveryAgent(t *testing.T) {
 		}
 		wired = append(wired, a)
 	}
+	return home, almaApp, shelleyApp, wired
+}
+
+// The gateway's port set in Settings (Magic_zero on Discord) moves every
+// agent magpie connected: each one's config is written with the gateway's
+// URL on the new port, none keeps the old one, and each is still connected
+// with nothing off.
+func TestPortMovesEveryAgent(t *testing.T) {
+	home, almaApp, shelleyApp, wired := wiredAgents(t, false)
 	if len(filesWith(home, "127.0.0.1:3591")) == 0 {
 		t.Fatal("no agent's config has the gateway's URL")
 	}
@@ -253,5 +262,204 @@ func TestPortKeepsWhatAnAgentHadBefore(t *testing.T) {
 	tok, _ := edit.GetJSON(path, "env.ANTHROPIC_AUTH_TOKEN")
 	if u != "https://relay.example" || tok != "own-token" {
 		t.Fatalf("switched off, Claude Code got %q %q back, not its own", u, tok)
+	}
+}
+
+// #10581: HTTPS is optional on loopback. Change just the origin in the
+// agents' own configs, leaving magpie's records of the HTTP writes alone.
+func TestAgentsKeepLocalHTTPS(t *testing.T) {
+	home, alma, shelley, wired := wiredAgents(t, true)
+	const secure = "https://localhost:3591"
+	if files := filesWith(home, secure); len(files) != 0 {
+		t.Fatalf("TLS alone changed a new connection: %v", files)
+	}
+	plain := gateway.URL()
+	for _, path := range filesWith(home, plain) {
+		if magpieFile(path) {
+			continue
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.ReplaceAll(string(b), plain, secure)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alma.repoint(plain, secure)
+	shelley.repoint(plain, secure)
+	check := func(step, unwanted string) {
+		t.Helper()
+		for _, a := range wired {
+			if d := a.Drift(); d != nil || !a.Wired() {
+				t.Errorf("%s: %s off: %+v", step, a.ID, d)
+			}
+		}
+		for _, path := range filesWith(home, unwanted) {
+			if !magpieFile(path) {
+				t.Errorf("%s: %s still in %s", step, unwanted, path)
+			}
+		}
+		if alma.repoint(unwanted, unwanted)+shelley.repoint(unwanted, unwanted) > 0 {
+			t.Errorf("%s: %s in Alma or Shelley", step, unwanted)
+		}
+	}
+	check("manual edit", plain)
+	for _, a := range wired {
+		if err := a.Reapply(); err != nil {
+			t.Fatalf("%s: %v", a.ID, err)
+		}
+	}
+	check("reapply", plain)
+	for _, a := range wired {
+		if a.Sync != nil {
+			if err := synced(a.Sync); err != nil {
+				t.Fatalf("%s: %v", a.ID, err)
+			}
+		}
+	}
+	check("sync", plain)
+	for _, on := range []bool{true, false} {
+		if rekey, err := SetKeyHere(on); err != nil || rekey != nil {
+			t.Fatalf("local key %v: %v, %v", on, err, rekey)
+		}
+		check("key change", plain)
+	}
+	on := OnGateway()
+	setPort(t, 3592)
+	if _, err := Rewire(on); err != nil {
+		t.Fatal(err)
+	}
+	check("move", secure)
+	check("move", gateway.URL())
+	for _, a := range wired {
+		if a.Native != nil {
+			continue // a live daemon owns its Disconnect
+		}
+		if err := a.Leave(); err != nil {
+			t.Fatalf("disconnect %s: %v", a.ID, err)
+		}
+		fresh, err := Find(a.ID)
+		if err != nil {
+			t.Fatalf("find %s: %v", a.ID, err)
+		}
+		if err := fresh.Connect(); err != nil {
+			t.Fatalf("connect %s: %v", a.ID, err)
+		}
+	}
+	check("reconnect", gateway.URL())
+}
+
+// Claude Code already points at this gateway before Connect. Use the
+// same Agent across a model pick and turning TLS off.
+func TestClaudeLocalHTTPS(t *testing.T) {
+	home, _ := codexHome(t, "", "")
+	t.Setenv("MAGPIE_ADDR", "127.0.0.1:3591")
+	if err := settings.SetHTTPS(true); err != nil {
+		t.Fatal(err)
+	}
+	a := claude(home)
+	const key = "env.ANTHROPIC_BASE_URL"
+	const want = "https://localhost:3591"
+	if err := edit.SetJSON(a.Path, edit.KV{Path: key, Value: want}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want string) {
+		t.Helper()
+		if u, _ := edit.GetJSON(a.Path, key); u != want || a.Check() != "" {
+			t.Fatalf("got %q, want %q, check %s", u, want, a.Check())
+		}
+	}
+	check(want)
+	if err := a.Pick("model", "fake/m1"); err != nil {
+		t.Fatal(err)
+	}
+	check(want)
+	if err := a.Leave(); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := edit.GetJSON(a.Path, key); u != "" {
+		t.Fatal("disconnect left a gateway address")
+	}
+	a = claude(home)
+	if err := a.Connect(); err != nil {
+		t.Fatal(err)
+	}
+	check(want)
+	if err := settings.SetHTTPS(false); err != nil {
+		t.Fatal(err)
+	}
+	if a.Check() == "" {
+		t.Fatal("TLS off, still connected over HTTPS")
+	}
+	if err := a.Reapply(); err != nil {
+		t.Fatal(err)
+	}
+	check(gateway.URL())
+}
+
+// Another provider in the same file keeps its original address. An
+// unchanged HTTPS URL doesn't opt a new entry in, nor does a URL with
+// user info, a proxy prefix or a different port.
+func TestLocalHTTPSInSharedFile(t *testing.T) {
+	home, _ := codexHome(t, "", "")
+	t.Setenv("MAGPIE_ADDR", "127.0.0.1:3591")
+	if err := settings.SetHTTPS(true); err != nil {
+		t.Fatal(err)
+	}
+	fakeMagpieAt(t, nil)
+	path := filepath.Join(home, "providers.json")
+	const base = "https://[::1]:3591/v1"
+	const plain = "http://127.0.0.1:3591/v1"
+	for _, tc := range []struct{ have, other, want string }{
+		{base, plain, base},
+		{base, plain + "0", base},
+		{"", base, plain},
+		{"https://localhost:35910/v1", base, plain},
+		{"https://name@localhost:3591/v1", base, plain},
+		{"https://localhost:3591/proxy/v1", base, plain},
+		{"https://localhost:3591/v1?debug=1", base, plain},
+		{"https://localhost:3591/v1#other", base, plain},
+	} {
+		if err := edit.SetJSON(path, edit.KV{Path: "magpie.baseURL", Value: tc.have}, edit.KV{Path: "other.baseURL", Value: tc.other}); err != nil {
+			t.Fatal(err)
+		}
+		if err := synced(func() error {
+			return edit.SetJSON(path, edit.KV{Path: "magpie.baseURL", Value: plain})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		got, _ := edit.GetJSON(path, "magpie.baseURL")
+		other, _ := edit.GetJSON(path, "other.baseURL")
+		if got != tc.want || other != tc.other {
+			t.Errorf("had %q and %q, got %q and %q", tc.have, tc.other, got, other)
+		}
+	}
+}
+
+func TestLocalHTTPSChangedWhileDisconnected(t *testing.T) {
+	home, _ := codexHome(t, "", "")
+	t.Setenv("MAGPIE_ADDR", "127.0.0.1:3591")
+	if err := settings.SetHTTPS(true); err != nil {
+		t.Fatal(err)
+	}
+	a := claude(home)
+	const key = "env.ANTHROPIC_BASE_URL"
+	for _, base := range []string{"https://localhost:3591", "http://127.0.0.1:3591"} {
+		if err := edit.SetJSON(a.Path, edit.KV{Path: key, Value: base}); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Connect(); err != nil {
+			t.Fatal(err)
+		}
+		if u, _ := edit.GetJSON(a.Path, key); u != base {
+			t.Fatalf("connected at %q, want %q", u, base)
+		}
+		if err := a.Leave(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

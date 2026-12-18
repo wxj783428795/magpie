@@ -722,7 +722,7 @@ func (s *almaSide) syncModels(p *almaProvider) error {
 
 // wire makes sure Alma has magpie's provider, pointed at the gateway,
 // turned on and listing the catalog, and returns its id.
-func (s *almaSide) wire() (string, error) {
+func (s *almaSide) wire(a *Agent) (string, error) {
 	ps, err := s.providers()
 	if err != nil {
 		return "", err
@@ -731,7 +731,7 @@ func (s *almaSide) wire() (string, error) {
 	if p == nil {
 		var made almaProvider
 		body := map[string]any{"name": magpieID, "type": "openai",
-			"apiKey": s.key(), "baseURL": s.v1(), "enabled": true, "icon": almaPresetID}
+			"apiKey": s.key(), "baseURL": a.localAPI("", s.v1()), "enabled": true, "icon": almaPresetID}
 		// under the id of Alma's own Magpie preset, so Alma's Providers
 		// page shows it as that preset, set up, and offers no second one
 		// (realLemonawa on X); a provider of that id already there, at
@@ -753,13 +753,13 @@ func (s *almaSide) wire() (string, error) {
 			made = *p
 		}
 		p = &made
-	} else if p.BaseURL != s.v1() || !p.Enabled {
+	} else if base := a.localAPI(p.BaseURL, s.v1()); p.BaseURL != base || !p.Enabled {
 		if !p.Enabled && !almaMade(p) {
 			// a Magpie of the user's own in Alma, turned off: off again
 			// when magpie is (almaSet)
 			stash(map[string]string{s.skey(almaWasOff): p.ID})
 		}
-		if err := s.do("PUT", "/api/providers/"+p.ID, map[string]any{"baseURL": s.v1(),
+		if err := s.do("PUT", "/api/providers/"+p.ID, map[string]any{"baseURL": base,
 			"apiKey": s.key(), "enabled": true}, nil); err != nil {
 			return "", err
 		}
@@ -1002,7 +1002,7 @@ func (s *almaSide) get() string {
 	return v
 }
 
-func (s *almaSide) set(v string) (err error) {
+func (s *almaSide) set(v string, a *Agent) (err error) {
 	defer func() {
 		// put on magpie again: nothing is left to take out
 		if v != "" && err == nil && stashShared()[s.skey(almaTakeOut)] != "" {
@@ -1069,7 +1069,7 @@ func (s *almaSide) set(v string) (err error) {
 		return s.do("DELETE", "/api/providers/"+p.ID, nil, nil)
 	}
 	if ref, ok := strings.CutPrefix(v, magpieID+"/"); ok {
-		id, err := s.wire()
+		id, err := s.wire(a)
 		if err != nil {
 			return err
 		}
@@ -1164,15 +1164,23 @@ func alma() *Agent {
 
 // almaAgent is the agent of the side's Alma, whose data is in dir; there
 // says it has been opened, so there is something to keep current.
-func almaAgent(s *almaSide, dir string, there func() bool) *Agent {
-	a := &Agent{
+func almaAgent(s *almaSide, dir string, there func() bool) (a *Agent) {
+	a = &Agent{
 		ID: s.id, Name: "Alma", Icon: "alma",
+		gatewayAPI: func() string {
+			if ps, err := s.providers(); err == nil {
+				if p := s.magpie(ps); p != nil {
+					return p.BaseURL
+				}
+			}
+			return ""
+		},
 		Dir: dir,
 		Unwire: func() error {
 			if prefixed(s.get()) {
 				return nil
 			}
-			return s.set("")
+			return s.set("", a)
 		},
 		Check: func() string {
 			def, err := s.defaultSeen()
@@ -1206,7 +1214,7 @@ func almaAgent(s *almaSide, dir string, there func() bool) *Agent {
 			}
 			if stashShared()[s.skey(almaTakeOut)] != "" {
 				// turned off while Alma was gone, and here again
-				if err := s.set(""); err != nil {
+				if err := s.set("", a); err != nil {
 					return err
 				}
 				forget(s.skey(almaTakeOut))
@@ -1232,7 +1240,7 @@ func almaAgent(s *almaSide, dir string, there func() bool) *Agent {
 		Fields: []Field{{
 			Key: "model", Label: "model",
 			Get: s.get,
-			Set: s.set,
+			Set: func(v string) error { return s.set(v, a) },
 			Options: func(map[string]string) []Option {
 				return withVia(s.own(), "alma", magpieID+"/")
 			},

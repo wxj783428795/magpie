@@ -231,8 +231,9 @@ func dshOn(at place, dir, list string, fresh, lead func() string) *Agent {
 	a := &Agent{
 		Spelled: prefixed,
 		Dir:     dir, Path: path,
-		Sync:  func() error { return dshSyncFresh(at, dir, gw(), fresh) },
-		Check: func() string { return dshCheck(dir, gw(), lead()) },
+		gatewayFiles: []string{path, dshSettings(dir)},
+		Sync:         func() error { return dshSyncFresh(at, dir, gw(), fresh) },
+		Check:        func() string { return dshCheck(dir, gw(), lead()) },
 		// a model of DeepSeek's own picked in dsh (saved in its settings)
 		// leaves magpie's route in its list: dsh is still connected, its
 		// /model has magpie's models beside DeepSeek's (Fate on Discord:
@@ -1242,7 +1243,7 @@ func dshKindRank(key string) int {
 	return 2 * len(dshKinds)
 }
 
-// dshReach is gw behind the prefix magpie's routes in dsh's profiles go
+// dshReach is gw over local HTTPS or behind the prefix magpie's routes in dsh's profiles go
 // through (a local proxy's route on loopback before the gateway's address,
 // DshThrough), gw itself when they go to the gateway or anywhere else.
 func dshReach(dir, gw string) string {
@@ -1259,6 +1260,9 @@ func dshReach(dir, gw string) string {
 			base := strings.TrimSuffix(strings.TrimSpace(v.Value), "/")
 			// the Gemini route's is at /v1beta (dshBaseURL)
 			base = strings.TrimSuffix(strings.TrimSuffix(base, "/v1beta"), "/v1")
+			if localHTTPS(base, gw) {
+				return base
+			}
 			if p, ok := strings.CutSuffix(base, gw); ok && p != "" && loopbackWithPath(strings.TrimSuffix(p, "/")) {
 				return p + gw
 			}

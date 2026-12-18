@@ -1704,7 +1704,7 @@ func sameGateway(base, v1 string) bool {
 		u = strings.TrimRight(strings.TrimSpace(u), "/")
 		return strings.Replace(u, "://localhost:", "://127.0.0.1:", 1)
 	}
-	return base != "" && norm(base) == norm(v1)
+	return base != "" && (norm(base) == norm(v1) || localHTTPS(base, v1))
 }
 
 func opencode(home, cfg string) *Agent {
@@ -1983,7 +1983,8 @@ func piLikeKeyed(at place, id, name, dir string, key func() string) *Agent {
 	a := &Agent{
 		Telemetry: telemetry,
 		ID:        id, Name: name, Icon: id, Bin: id, Dir: dir, Path: path, Spelled: prefixed,
-		Restore: before.restore,
+		gatewayFiles: []string{modelsPath},
+		Restore:      before.restore,
 		// providers.magpie outlives the model fields that brought it in, for
 		// sessions started with --model magpie/... (#8392): while it is
 		// there the agent stays connected, its catalog kept current by Sync,
@@ -2191,8 +2192,9 @@ func gooseIn(at place, cfg string) *Agent {
 		keyEnv = func(string) string { return "" }
 	}
 	return &Agent{
-		Telemetry: gooseTelemetry(at, path),
-		ID:        "goose", Name: "Goose", Icon: "goose", Bin: "goose", Dir: filepath.Dir(path), Path: path, Spelled: prefixed, NoNames: true,
+		Telemetry:    gooseTelemetry(at, path),
+		gatewayFiles: []string{provider},
+		ID:           "goose", Name: "Goose", Icon: "goose", Bin: "goose", Dir: filepath.Dir(path), Path: path, Spelled: prefixed, NoNames: true,
 		UA: []string{"goose"},
 		Check: func() string {
 			if p, _ := gooseActive(path); p != gooseProviderID {

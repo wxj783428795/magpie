@@ -290,7 +290,7 @@ type kunPrev struct {
 	Model    string `json:"model"`
 }
 
-func kun(home string) *Agent {
+func kun(home string) (a *Agent) {
 	dir := kunDataDir(home)
 	path := filepath.Join(dir, kunRegistry)
 	keyID, keyPrev := kunStash(dir, "id"), kunStash(dir, "prev")
@@ -314,7 +314,7 @@ func kun(home string) *Agent {
 					stash(map[string]string{keyPrev: string(b)})
 				}
 			}
-			next, err := c.connect(s, m)
+			next, err := c.connect(s, m, a.localV1(ours.BaseURL))
 			if err != nil {
 				return err
 			}
@@ -376,7 +376,7 @@ func kun(home string) *Agent {
 		forget(keyID, keyPrev, keySealed)
 		return nil
 	}
-	return &Agent{
+	a = &Agent{
 		ID: "kun", Name: "Kun", Icon: "kun",
 		Dir: dir, Path: path,
 		detect: func() bool {
@@ -486,6 +486,7 @@ func kun(home string) *Agent {
 			},
 		}},
 	}
+	return a
 }
 
 // kunMoved says base, magpie's connection's address, is the gateway's own
@@ -635,13 +636,13 @@ func (c *kunClient) snapshot() (kunState, error) {
 // connect adds magpie's connection with model m picked, as Kun's default.
 // Kun's own probe is off: it can't tell the gateway's protocols apart (it
 // serves them all), and the models are the ones picked for Kun.
-func (c *kunClient) connect(s kunState, m string) (kunState, error) {
+func (c *kunClient) connect(s kunState, m, base string) (kunState, error) {
 	models := kunModels(m)
 	return c.call("POST", "/v1/model-connections/connect", map[string]any{
 		"expectedRevision": s.Revision,
 		"id":               magpieID, "name": "magpie",
 		"kind": "http", "authType": "api-key",
-		"baseUrl": gatewayV1(), "endpointFormat": "chat_completions",
+		"baseUrl": base, "endpointFormat": "chat_completions",
 		"credential": agentKey("kun"),
 		"models":     models, "selectedModel": m,
 		"modelCapabilities": kunModelCapabilities(models, nil),

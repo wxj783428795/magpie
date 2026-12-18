@@ -424,6 +424,7 @@ func antigravityIn(at place) *Agent {
 		// bundle (2.15 or later, the first to take a gateway) or the file
 		// only its own backend writes
 		Dir: dir, Path: path, dirShared: true,
+		gatewayFiles: paths,
 		sign: func() bool {
 			if v := (&Agent{ID: "antigravity"}).AppVersion(); v != "" && !Newer("2.15.0", v) {
 				return true
